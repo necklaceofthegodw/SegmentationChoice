@@ -64,7 +64,7 @@ export default async function handler(req, res) {
   const session = normalize(body.session);
   if (!session || typeof secret !== 'string' || !/^[a-f0-9]{64}$/.test(secret) ||
       !Number.isSafeInteger(revision) || revision <= 0) return fail(400, 'format');
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return fail(503, 'storage');
+  // SDK samo wybiera poświadczenia OIDC projektu albo lokalny token Blob.
 
   // Oddzielny katalog dla syntetycznych prób wdrożeniowych.
   const path = (body.test === true ? 'testy/' : 'wyniki/') + session.code + '.json';
