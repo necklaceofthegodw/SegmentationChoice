@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { get, put, BlobPreconditionFailedError } from '@vercel/blob';
+import { get, head, put, BlobNotFoundError, BlobPreconditionFailedError } from '@vercel/blob';
 
 const ids = ['P1', 'P2', 'P3', 'P4', 'P5'];
 const methods = ['Adaptacyjna', 'Otsu', 'K-means', 'U-Net', 'DeepLabV3', 'DeepLabV3+', 'YOLO11n-seg'];
@@ -72,8 +72,14 @@ export default async function handler(req, res) {
   const digest = hash(JSON.stringify(session));
   const ok = () => res.status(200).json({ saved: true, revision, confirmed: session.confirmed });
   try {
-    const current = await get(path, { access: 'private', useCache: false });
-    if (current) {
+    // Odczytujemy wersję bezpośrednio z metadanych magazynu przed pobraniem treści.
+    // Warunek zapisu musi dotyczyć obiektu, a nie reprezentacji HTTP strumienia.
+    let metadata;
+    try { metadata = await head(path); }
+    catch (error) { if (!(error instanceof BlobNotFoundError)) throw error; }
+    if (metadata) {
+      const current = await get(path, { access: 'private', useCache: false });
+      if (!current || !metadata.etag) return fail(503, 'read');
       const previous = await new Response(current.stream).json();
       if (previous.owner !== owner || previous.revision > revision) return fail(409, 'conflict');
       if (previous.revision === revision) {
@@ -87,11 +93,11 @@ export default async function handler(req, res) {
     const saved = { ...session, updated: new Date().toISOString(), revision, owner, digest };
     await put(path, JSON.stringify(saved, null, 2), {
       access: 'private', addRandomSuffix: false, contentType: 'application/json',
-      ...(current ? { ifMatch: current.blob.etag, allowOverwrite: true } : { allowOverwrite: false })
+      ...(metadata ? { ifMatch: metadata.etag, allowOverwrite: true } : { allowOverwrite: false })
     });
     return ok();
   } catch (error) {
-    if (error instanceof BlobPreconditionFailedError) return fail(409, 'conflict');
+    if (error instanceof BlobPreconditionFailedError) return fail(409, 'concurrent-write');
     console.error('Blob write failed', error?.name);
     return fail(503, 'storage');
   }
